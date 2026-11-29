@@ -3436,6 +3436,83 @@ nfs_get_fh(struct nfsfh *nfsfh) {
        return &nfsfh->fh;
 }
 
+int nfs_get_fh_data(struct nfsfh *nfsfh,
+                    const unsigned char **data,
+                    size_t *length)
+{
+    struct nfs_fh *fh;
+
+    if (!nfsfh || !data || !length) {
+        return -EINVAL;
+    }
+
+    fh = nfs_get_fh(nfsfh);
+
+    if (!fh) {
+        return -EINVAL;
+    }
+
+    *data = (const unsigned char *)fh->val;
+    *length = fh->len;
+
+    return 0;
+}
+
+int nfs_get_stateid(struct nfsfh *nfsfh,
+                    uint32_t *seqid,
+                    unsigned char other[12])
+{
+    if (!nfsfh || !seqid || !other) {
+        return -EINVAL;
+    }
+
+    *seqid = nfsfh->stateid.seqid;
+
+    memcpy(other, nfsfh->stateid.other, sizeof(nfsfh->stateid.other));
+
+    return 0;
+}
+
+int nfs_get_clientid(struct nfs_context *nfs,
+                     uint64_t *clientid)
+{
+    if (!nfs || !clientid) {
+        return -EINVAL;
+    }
+
+#ifdef HAVE_NFS4_2
+    if (!nfs->rpc || !nfs->nfsi || !nfs->rpc->nfs4_session_valid) {
+        return -ENOTCONN;
+    }
+
+    *clientid = nfs->nfsi->clientid;
+
+    return 0;
+#else
+    return -EOPNOTSUPP;
+#endif
+}
+
+int nfs_get_sessionid(struct nfs_context *nfs,
+                      unsigned char sessionid[16])
+{
+    if (!nfs || !sessionid) {
+        return -EINVAL;
+    }
+
+#ifdef HAVE_NFS4_2
+    if (!nfs->rpc || !nfs->rpc->nfs4_session_valid) {
+        return -ENOTCONN;
+    }
+
+    memcpy(sessionid, nfs->rpc->nfs4_sessionid, sizeof(nfs->rpc->nfs4_sessionid));
+
+    return 0;
+#else
+    return -EOPNOTSUPP;
+#endif
+}
+
 uint16_t
 nfs_umask(struct nfs_context *nfs, uint16_t mask) {
 	 uint16_t tmp = nfs->nfsi->mask;

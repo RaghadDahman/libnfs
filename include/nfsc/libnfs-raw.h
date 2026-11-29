@@ -467,6 +467,14 @@ EXTERN struct rpc_context *nfs_get_rpc_context(struct nfs_context *nfs);
 */
 EXTERN struct nfs_fh *nfs_get_fh(struct nfsfh *nfsfh);
 
+EXTERN int nfs_get_fh_data(struct nfsfh *nfsfh, const unsigned char **data, size_t *length);
+
+EXTERN int nfs_get_stateid(struct nfsfh *nfsfh, uint32_t *seqid, unsigned char other[12]);
+
+EXTERN int nfs_get_clientid(struct nfs_context *nfs, uint64_t *clientid);
+
+EXTERN int nfs_get_sessionid(struct nfs_context *nfs, unsigned char sessionid[16]);
+
 /* Control what the next XID value to be used on the context will be.
    This can be used when multiple contexts are used to the same server
    to avoid that the two contexts have xid collissions.
