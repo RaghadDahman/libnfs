@@ -99,6 +99,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <limits.h>
 #include "libnfs-zdr.h"
 #include "slist.h"
 #include "libnfs.h"
@@ -197,6 +198,10 @@ struct nfs4_cb_data {
         /* Application callback and data */
         nfs_cb cb;
         void *private_data;
+
+        /* Caller-provided GETATTR attribute bitmap */
+        uint32_t *getattr_bitmap;
+        uint32_t getattr_bitmap_len;
 
         /* Used to track open_owner during open() */
         uint32_t open_owner;
@@ -306,6 +311,7 @@ free_nfs4_cb_data(struct nfs4_cb_data *data)
         }
 #endif        
         free(data->path);
+        free(data->getattr_bitmap);
         free(data->filler.data);
         if (data->filler.blob0.val && data->filler.blob0.free) {
                 data->filler.blob0.free(data->filler.blob0.val);
@@ -1618,6 +1624,102 @@ nfs4_allocate_op(struct nfs_context *nfs, nfs_argop4 **op,
         i += nfs4_op_getattr(nfs, &(*op)[i], standard_attributes, 2);
 
         return i;
+}
+
+static void
+nfs4_getattr_cb(struct rpc_context *rpc, int status,
+                void *command_data, void *private_data)
+{
+        struct nfs4_cb_data *data = private_data;
+        struct nfs_context *nfs = data->nfs;
+        COMPOUND4res *res = command_data;
+        GETATTR4resok *garesok;
+        int i;
+
+        assert(rpc->magic == RPC_CONTEXT_MAGIC);
+
+        if (check_nfs4_error(nfs, status, data, res, "GETATTR")) {
+                return;
+        }
+
+        if ((i = nfs4_find_op(nfs, data, res, OP_GETATTR, "GETATTR")) < 0) {
+                return;
+        }
+
+        garesok = &res->resarray.resarray_val[i].nfs_resop4_u.opgetattr.GETATTR4res_u.resok4;
+        data->cb(0, nfs, &garesok->obj_attributes, data->private_data);
+
+        free_nfs4_cb_data(data);
+}
+
+int
+nfs4_getattr_async(struct nfs_context *nfs, const char *path,
+                   const uint32_t *bitmap, uint32_t bitmap_len,
+                   nfs_cb cb, void *private_data)
+{
+        struct nfs4_cb_data *data;
+        COMPOUND4args args;
+        nfs_argop4 *op = NULL;
+        char *lookup_path;
+        int i;
+
+        if (!nfs || !path || !bitmap || !bitmap_len || !cb ||
+            bitmap_len > INT_MAX ||
+            bitmap_len > SIZE_MAX / sizeof(uint32_t)) {
+                return -EINVAL;
+        }
+
+        data = init_cb_data_full_path(nfs, path);
+        if (data == NULL) {
+                return -ENOMEM;
+        }
+
+        data->cb = cb;
+        data->private_data = private_data;
+        data->getattr_bitmap = malloc(bitmap_len * sizeof(uint32_t));
+
+        if (data->getattr_bitmap == NULL) {
+                nfs_set_error(nfs, "Failed to allocate GETATTR bitmap");
+                free_nfs4_cb_data(data);
+                return -ENOMEM;
+        }
+
+        memcpy(data->getattr_bitmap, bitmap, bitmap_len * sizeof(uint32_t));
+        data->getattr_bitmap_len = bitmap_len;
+
+        lookup_path = strdup(data->path);
+        if (lookup_path == NULL) {
+                nfs_set_error(nfs, "Failed to allocate lookup path");
+                free_nfs4_cb_data(data);
+                return -ENOMEM;
+        }
+
+        i = nfs4_allocate_op(nfs, &op, lookup_path, 0);
+        if (i < 0) {
+                free(op);
+                free(lookup_path);
+                free_nfs4_cb_data(data);
+                return -ENOMEM;
+        }
+
+        nfs4_op_getattr(nfs, &op[i - 1], data->getattr_bitmap, data->getattr_bitmap_len);
+
+        memset(&args, 0, sizeof(args));
+        args.argarray.argarray_len = i;
+        args.argarray.argarray_val = op;
+
+        if (rpc_nfs4_compound_task(nfs->rpc, nfs4_getattr_cb, &args, data) == NULL) {
+                nfs_set_error(nfs, "Failed to queue GETATTR. %s", rpc_get_error(nfs->rpc));
+                free(op);
+                free(lookup_path);
+                free_nfs4_cb_data(data);
+                return -ENOMEM;
+        }
+
+        free(op);
+        free(lookup_path);
+
+        return 0;
 }
 
 static int
